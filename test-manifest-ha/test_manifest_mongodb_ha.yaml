@@ -1,0 +1,61 @@
+---
+# 1. Secret for superuser account (admin) 
+apiVersion: v1
+kind: Secret
+metadata:
+  name: superuser-secret-mongodb
+  namespace: default
+type: Opaque
+stringData:
+  username: admin
+  password: adminpassword
+
+---
+# 2. Secret for application user (Owner/User)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: demo-user-secret-mongodb
+  namespace: default
+type: Opaque
+stringData:
+  password: demopassword
+
+---
+# 3. DatabaseInstance MongoDB in HA mode
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseInstance
+metadata:
+  name: mongodb-ha-demo
+  namespace: default
+spec:
+  mode: ha
+  engine: mongodb
+  version: "7.0" # version could use: 5.0, 6.0, 7.0, 8.0
+  replicas: 3
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
+  storage:
+    size: "5Gi"
+  superuserSecretRef:
+    name: superuser-secret-mongodb
+  database:
+    name: demo_db
+    owner:
+      username: demo_user
+      secretRef:
+        name: demo-user-secret-mongodb
+
+---
+# 4. client pod to test connecting to the MongoDB instance
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mongodb-client
+  namespace: default
+spec:
+  containers:
+  - name: mongosh-client
+    image: mongo:7.0
+    command: [ "sleep", "infinity" ]

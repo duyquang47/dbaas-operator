@@ -1,0 +1,25 @@
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseInstance
+metadata:
+  labels:
+    app.kubernetes.io/name: dbaas-operator-ha
+    app.kubernetes.io/managed-by: kustomize
+  name: postgres-ha-demo
+spec:
+  mode: ha
+  engine: postgres
+  version: "16"
+  replicas: 3
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
+  storage:
+    size: "5Gi"
+  superuserSecretRef:
+    name: superuser-secret
+  database:
+    name: demo_db
+    owner:
+      username: demo_user
+      secretRef:
+        name: demo-user-secret

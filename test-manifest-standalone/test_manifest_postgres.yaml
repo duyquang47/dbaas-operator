@@ -1,0 +1,60 @@
+---
+# 1. Secret for superuser account (Superuser/Root)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: superuser-secret-postgres
+  namespace: default
+type: Opaque
+stringData:
+  username: postgres
+  password: superpassword
+
+---
+# 2. Secret for application user (Owner/User)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: demo-user-secret-postgres
+  namespace: default
+type: Opaque
+stringData:
+  password: demopassword
+
+---
+# 3. DatabaseInstance PostgreSQL in standalone mode
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseInstance
+metadata:
+  name: postgres-standalone-demo
+  namespace: default
+spec:
+  mode: standalone
+  engine: postgres
+  version: "16" # any official postgres tag: 14, 15, 16, 17, 18
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
+  storage:
+    size: "5Gi"
+  superuserSecretRef:
+    name: superuser-secret-postgres
+  database:
+    name: demo_db
+    owner:
+      username: demo_user
+      secretRef:
+        name: demo-user-secret-postgres
+
+---
+# 4. Client pod to test connecting to the PostgreSQL instance
+apiVersion: v1
+kind: Pod
+metadata:
+  name: postgres-client
+  namespace: default
+spec:
+  containers:
+  - name: psql-client
+    image: postgres:16
+    command: [ "sleep", "infinity" ]

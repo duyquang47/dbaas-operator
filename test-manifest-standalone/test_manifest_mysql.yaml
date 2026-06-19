@@ -1,0 +1,60 @@
+---
+# 1. Secret for superuser account (Superuser/Root)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: superuser-secret-mysql
+  namespace: default
+type: Opaque
+stringData:
+  username: root
+  password: rootpassword
+
+---
+# 2. Secret for application user (Owner/User)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: demo-user-secret-mysql
+  namespace: default
+type: Opaque
+stringData:
+  password: demopassword
+
+---
+# 3. DatabaseInstance MySQL in standalone mode
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseInstance
+metadata:
+  name: mysql-standalone-demo
+  namespace: default
+spec:
+  mode: standalone
+  engine: mysql
+  version: "8.0" # any official mysql tag: 8.0, 8.4, 9
+  resources:
+    cpu: "500m"
+    memory: "512Mi"
+  storage:
+    size: "5Gi"
+  superuserSecretRef:
+    name: superuser-secret-mysql
+  database:
+    name: demo_db
+    owner:
+      username: demo_user
+      secretRef:
+        name: demo-user-secret-mysql
+
+---
+# 4. Client pod to test connecting to the MySQL instance
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mysql-client
+  namespace: default
+spec:
+  containers:
+  - name: mysql-client
+    image: mysql:8.0
+    command: [ "sleep", "infinity" ]
