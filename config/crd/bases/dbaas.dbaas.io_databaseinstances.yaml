@@ -258,6 +258,12 @@ spec:
                 description: Port is the database service port.
                 format: int32
                 type: integer
+              primaryPod:
+                description: |-
+                  PrimaryPod is the name of the pod currently serving as the writable
+                  primary/master in HA mode. The primary Service selector tracks this
+                  pod so client writes keep working across a failover.
+                type: string
             type: object
         required:
         - spec

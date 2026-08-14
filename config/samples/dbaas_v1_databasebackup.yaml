@@ -1,0 +1,44 @@
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseBackup
+metadata:
+  labels:
+    app.kubernetes.io/name: dbaas-operator-ha
+    app.kubernetes.io/managed-by: kustomize
+  name: postgres-ha-demo-backup-1
+spec:
+  instanceRef: postgres-ha-demo
+  storage:
+    backend: pvc
+    pvc:
+      size: "2Gi"
+---
+# S3-compatible backend variant (AWS S3, MinIO, etc.) - requires a Secret
+# with accessKeyId/secretAccessKey keys (override via secretRef.usernameKey
+# / secretRef.passwordKey if your Secret uses different key names).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backup-s3-credentials
+type: Opaque
+stringData:
+  accessKeyId: CHANGE_ME
+  secretAccessKey: CHANGE_ME
+---
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseBackup
+metadata:
+  labels:
+    app.kubernetes.io/name: dbaas-operator-ha
+    app.kubernetes.io/managed-by: kustomize
+  name: postgres-ha-demo-backup-s3
+spec:
+  instanceRef: postgres-ha-demo
+  storage:
+    backend: s3
+    s3:
+      endpoint: https://minio.example.com # omit for real AWS S3
+      region: us-east-1
+      bucket: dbaas-backups
+      prefix: postgres-ha-demo
+      secretRef:
+        name: backup-s3-credentials

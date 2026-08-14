@@ -1,0 +1,10 @@
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseRestore
+metadata:
+  labels:
+    app.kubernetes.io/name: dbaas-operator-ha
+    app.kubernetes.io/managed-by: kustomize
+  name: postgres-ha-demo-restore-1
+spec:
+  instanceRef: postgres-ha-demo
+  backupRef: postgres-ha-demo-backup-1

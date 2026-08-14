@@ -1,0 +1,96 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: databaserestores.dbaas.dbaas.io
+spec:
+  group: dbaas.dbaas.io
+  names:
+    kind: DatabaseRestore
+    listKind: DatabaseRestoreList
+    plural: databaserestores
+    singular: databaserestore
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instanceRef
+      name: Instance
+      type: string
+    - jsonPath: .spec.backupRef
+      name: Backup
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: DatabaseRestore is the Schema for the databaserestores API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of DatabaseRestore
+            properties:
+              backupRef:
+                description: |-
+                  BackupRef is the name of the DatabaseBackup to restore from, in the
+                  same namespace. The backup must be in the Completed phase.
+                minLength: 1
+                type: string
+              instanceRef:
+                description: |-
+                  InstanceRef is the name of the DatabaseInstance to restore into, in
+                  the same namespace.
+                minLength: 1
+                type: string
+            required:
+            - backupRef
+            - instanceRef
+            type: object
+          status:
+            description: status defines the observed state of DatabaseRestore
+            properties:
+              completionTime:
+                description: CompletionTime records when the restore Job succeeded.
+                format: date-time
+                type: string
+              message:
+                description: Message carries human-readable detail, especially on
+                  Failed.
+                type: string
+              phase:
+                description: Phase is the lifecycle state of the restore.
+                type: string
+              startTime:
+                description: StartTime records when the restore Job was created.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

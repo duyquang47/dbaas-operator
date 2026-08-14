@@ -3,6 +3,9 @@
 # It should be run by config/default
 resources:
 - bases/dbaas.dbaas.io_databaseinstances.yaml
+- bases/dbaas.dbaas.io_databasebackups.yaml
+- bases/dbaas.dbaas.io_databaserestores.yaml
+- bases/dbaas.dbaas.io_databaseupgrades.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

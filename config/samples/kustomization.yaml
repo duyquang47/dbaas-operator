@@ -1,4 +1,7 @@
 ## Append samples of your project ##
 resources:
 - dbaas_v1_databaseinstance.yaml
+- dbaas_v1_databasebackup.yaml
+- dbaas_v1_databaserestore.yaml
+- dbaas_v1_databaseupgrade.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

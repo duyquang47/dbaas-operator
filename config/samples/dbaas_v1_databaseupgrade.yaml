@@ -1,0 +1,14 @@
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseUpgrade
+metadata:
+  labels:
+    app.kubernetes.io/name: dbaas-operator-ha
+    app.kubernetes.io/managed-by: kustomize
+  name: postgres-ha-demo-upgrade-17
+spec:
+  instanceRef: postgres-ha-demo
+  targetVersion: "17"
+  backupStorage:
+    backend: pvc
+    pvc:
+      size: "2Gi"

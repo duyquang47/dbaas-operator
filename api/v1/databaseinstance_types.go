@@ -173,6 +173,12 @@ type DatabaseInstanceStatus struct {
 	// +optional
 	Port int32 `json:"port,omitempty"`
 
+	// PrimaryPod is the name of the pod currently serving as the writable
+	// primary/master in HA mode. The primary Service selector tracks this
+	// pod so client writes keep working across a failover.
+	// +optional
+	PrimaryPod string `json:"primaryPod,omitempty"`
+
 	// For Kubernetes API conventions, see:
 	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
 

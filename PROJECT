@@ -18,4 +18,31 @@ resources:
   kind: DatabaseInstance
   path: github.com/duyquang47/dbaas-operator-ha/api/v1
   version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: dbaas.io
+  group: dbaas
+  kind: DatabaseBackup
+  path: github.com/duyquang47/dbaas-operator-ha/api/v1
+  version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: dbaas.io
+  group: dbaas
+  kind: DatabaseRestore
+  path: github.com/duyquang47/dbaas-operator-ha/api/v1
+  version: v1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: dbaas.io
+  group: dbaas
+  kind: DatabaseUpgrade
+  path: github.com/duyquang47/dbaas-operator-ha/api/v1
+  version: v1
 version: "3"

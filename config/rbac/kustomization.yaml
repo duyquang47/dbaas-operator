@@ -25,4 +25,13 @@ resources:
 - databaseinstance_admin_role.yaml
 - databaseinstance_editor_role.yaml
 - databaseinstance_viewer_role.yaml
+- databasebackup_admin_role.yaml
+- databasebackup_editor_role.yaml
+- databasebackup_viewer_role.yaml
+- databaserestore_admin_role.yaml
+- databaserestore_editor_role.yaml
+- databaserestore_viewer_role.yaml
+- databaseupgrade_admin_role.yaml
+- databaseupgrade_editor_role.yaml
+- databaseupgrade_viewer_role.yaml
 

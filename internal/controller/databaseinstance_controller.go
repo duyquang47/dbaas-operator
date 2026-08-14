@@ -55,6 +55,12 @@ const (
 	defaultPostgresHAImage = "bitnamilegacy/postgresql-repmgr:16.6.0-debian-12-r3"
 	defaultMySQLHAImage    = "bitnamilegacy/mysql:8.0.40-debian-12-r5"
 	defaultMongoDBHAImage  = "bitnamilegacy/mongodb:7.0.9-debian-12-r4"
+
+	// haRunningRecheckInterval re-triggers HA reconciliation while Running so
+	// the primary Service selector keeps tracking the real primary even when
+	// a "soft" failover (old primary demoted but its pod still Ready)
+	// produces no watched object event.
+	haRunningRecheckInterval = 30 * time.Second
 )
 
 // imageFor returns the user-provided image override when set, otherwise the
@@ -114,12 +120,18 @@ func haImageFor(dbi *dbaasv1.DatabaseInstance, engine dbaasv1.DatabaseEngine) st
 type DatabaseInstanceReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// PrimaryChecker detects which HA pod is currently primary/master, used
+	// to keep the primary Service selector correct across failovers. May be
+	// nil (e.g. in unit tests that don't exercise HA), in which case primary
+	// detection falls back to the last known primary / pod ordinal 0.
+	PrimaryChecker PrimaryChecker
 }
 
 // +kubebuilder:rbac:groups=dbaas.dbaas.io,resources=databaseinstances,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=dbaas.dbaas.io,resources=databaseinstances/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=dbaas.dbaas.io,resources=databaseinstances/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=pods/exec,verbs=create
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims;services;secrets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list;watch;create;update;patch;delete
@@ -277,10 +289,7 @@ func (r *DatabaseInstanceReconciler) reconcilePostgresHA(ctx context.Context, db
 	}
 
 	endpoint := fmt.Sprintf("%s.%s.svc.cluster.local", dbi.Name, dbi.Namespace)
-	if err := r.reconcilePostgresHAService(ctx, dbi, port, false); err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.reconcilePostgresHAService(ctx, dbi, port, true); err != nil {
+	if err := r.reconcileHAService(ctx, dbi, port, true, 0); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.reconcilePostgresHAStatefulSet(ctx, dbi, replicas, port); err != nil {
@@ -291,6 +300,19 @@ func (r *DatabaseInstanceReconciler) reconcilePostgresHA(ctx context.Context, db
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
+	superuserPassword, err := r.fetchSecretValue(ctx, dbi.Namespace, dbi.Spec.SuperuserSecretRef, passwordKey(dbi.Spec.SuperuserSecretRef))
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	primaryOrdinal := r.detectPrimaryOrdinal(ctx, dbi, dbaasv1.DatabaseEnginePostgres, "postgres", superuserPassword, port, replicas)
+	if err := r.reconcileHAService(ctx, dbi, port, false, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.updatePrimaryPod(ctx, dbi, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if !ready {
 		if _, err := r.updateStatus(ctx, dbi, phaseProvisioning, endpoint, port); err != nil {
 			return ctrl.Result{}, err
@@ -314,7 +336,10 @@ func (r *DatabaseInstanceReconciler) reconcilePostgresHA(ctx context.Context, db
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	return r.updateStatus(ctx, dbi, phaseRunning, endpoint, port)
+	if _, err := r.updateStatus(ctx, dbi, phaseRunning, endpoint, port); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: haRunningRecheckInterval}, nil
 }
 
 func (r *DatabaseInstanceReconciler) reconcileMySQLHA(ctx context.Context, dbi *dbaasv1.DatabaseInstance) (ctrl.Result, error) {
@@ -329,10 +354,7 @@ func (r *DatabaseInstanceReconciler) reconcileMySQLHA(ctx context.Context, dbi *
 	}
 
 	endpoint := fmt.Sprintf("%s.%s.svc.cluster.local", dbi.Name, dbi.Namespace)
-	if err := r.reconcileHAService(ctx, dbi, port, false); err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.reconcileHAService(ctx, dbi, port, true); err != nil {
+	if err := r.reconcileHAService(ctx, dbi, port, true, 0); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.reconcileMySQLHAStatefulSet(ctx, dbi, replicas, port); err != nil {
@@ -343,6 +365,19 @@ func (r *DatabaseInstanceReconciler) reconcileMySQLHA(ctx context.Context, dbi *
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
+	superuserPassword, err := r.fetchSecretValue(ctx, dbi.Namespace, dbi.Spec.SuperuserSecretRef, passwordKey(dbi.Spec.SuperuserSecretRef))
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	primaryOrdinal := r.detectPrimaryOrdinal(ctx, dbi, dbaasv1.DatabaseEngineMySQL, "root", superuserPassword, port, replicas)
+	if err := r.reconcileHAService(ctx, dbi, port, false, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.updatePrimaryPod(ctx, dbi, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if !ready {
 		if _, err := r.updateStatus(ctx, dbi, phaseProvisioning, endpoint, port); err != nil {
 			return ctrl.Result{}, err
@@ -366,7 +401,10 @@ func (r *DatabaseInstanceReconciler) reconcileMySQLHA(ctx context.Context, dbi *
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	return r.updateStatus(ctx, dbi, phaseRunning, endpoint, port)
+	if _, err := r.updateStatus(ctx, dbi, phaseRunning, endpoint, port); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: haRunningRecheckInterval}, nil
 }
 
 func (r *DatabaseInstanceReconciler) reconcileMongoDBHA(ctx context.Context, dbi *dbaasv1.DatabaseInstance) (ctrl.Result, error) {
@@ -381,10 +419,7 @@ func (r *DatabaseInstanceReconciler) reconcileMongoDBHA(ctx context.Context, dbi
 	}
 
 	endpoint := fmt.Sprintf("%s.%s.svc.cluster.local", dbi.Name, dbi.Namespace)
-	if err := r.reconcileHAService(ctx, dbi, port, false); err != nil {
-		return ctrl.Result{}, err
-	}
-	if err := r.reconcileHAService(ctx, dbi, port, true); err != nil {
+	if err := r.reconcileHAService(ctx, dbi, port, true, 0); err != nil {
 		return ctrl.Result{}, err
 	}
 	if err := r.reconcileMongoDBHAStatefulSet(ctx, dbi, replicas, port); err != nil {
@@ -395,6 +430,23 @@ func (r *DatabaseInstanceReconciler) reconcileMongoDBHA(ctx context.Context, dbi
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+
+	superuserUsername, err := r.fetchSecretValue(ctx, dbi.Namespace, dbi.Spec.SuperuserSecretRef, usernameKey(dbi.Spec.SuperuserSecretRef))
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	superuserPassword, err := r.fetchSecretValue(ctx, dbi.Namespace, dbi.Spec.SuperuserSecretRef, passwordKey(dbi.Spec.SuperuserSecretRef))
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	primaryOrdinal := r.detectPrimaryOrdinal(ctx, dbi, dbaasv1.DatabaseEngineMongoDB, superuserUsername, superuserPassword, port, replicas)
+	if err := r.reconcileHAService(ctx, dbi, port, false, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.updatePrimaryPod(ctx, dbi, primaryOrdinal); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	if !ready {
 		if _, err := r.updateStatus(ctx, dbi, phaseProvisioning, endpoint, port); err != nil {
 			return ctrl.Result{}, err
@@ -418,7 +470,10 @@ func (r *DatabaseInstanceReconciler) reconcileMongoDBHA(ctx context.Context, dbi
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	return r.updateStatus(ctx, dbi, phaseRunning, endpoint, port)
+	if _, err := r.updateStatus(ctx, dbi, phaseRunning, endpoint, port); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: haRunningRecheckInterval}, nil
 }
 
 func (r *DatabaseInstanceReconciler) reconcilePVC(ctx context.Context, dbi *dbaasv1.DatabaseInstance) error {
@@ -462,11 +517,11 @@ func (r *DatabaseInstanceReconciler) reconcileService(ctx context.Context, dbi *
 	return err
 }
 
-func (r *DatabaseInstanceReconciler) reconcilePostgresHAService(ctx context.Context, dbi *dbaasv1.DatabaseInstance, port int32, headless bool) error {
-	return r.reconcileHAService(ctx, dbi, port, headless)
-}
-
-func (r *DatabaseInstanceReconciler) reconcileHAService(ctx context.Context, dbi *dbaasv1.DatabaseInstance, port int32, headless bool) error {
+// reconcileHAService reconciles either the headless discovery Service (all
+// pods, used for replication) or the primary Service (routes client traffic
+// to whichever pod ordinal is currently primary, per primaryOrdinal -
+// ignored when headless is true).
+func (r *DatabaseInstanceReconciler) reconcileHAService(ctx context.Context, dbi *dbaasv1.DatabaseInstance, port int32, headless bool, primaryOrdinal int32) error {
 	name := dbi.Name
 	if headless {
 		name = haHeadlessServiceName(dbi)
@@ -481,7 +536,7 @@ func (r *DatabaseInstanceReconciler) reconcileHAService(ctx context.Context, dbi
 			service.Spec.ClusterIP = corev1.ClusterIPNone
 			service.Spec.PublishNotReadyAddresses = true
 		} else {
-			service.Spec.Selector["statefulset.kubernetes.io/pod-name"] = fmt.Sprintf("%s-0", dbi.Name)
+			service.Spec.Selector["statefulset.kubernetes.io/pod-name"] = fmt.Sprintf("%s-%d", dbi.Name, primaryOrdinal)
 		}
 		service.Spec.Ports = []corev1.ServicePort{{
 			Name:       "database",
@@ -837,6 +892,38 @@ func (r *DatabaseInstanceReconciler) updateStatusOnly(ctx context.Context, dbi *
 	latest.Status.Phase = phase
 	latest.Status.Endpoint = endpoint
 	latest.Status.Port = port
+	return r.Status().Update(ctx, latest)
+}
+
+// fetchSecretValue reads a single key out of a Secret referenced by name,
+// used when the operator itself needs a credential value (e.g. to exec into
+// a pod for primary detection) rather than injecting it via env var.
+func (r *DatabaseInstanceReconciler) fetchSecretValue(ctx context.Context, namespace string, ref dbaasv1.SecretReference, key string) (string, error) {
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: namespace}, secret); err != nil {
+		return "", err
+	}
+	value, ok := secret.Data[key]
+	if !ok {
+		return "", fmt.Errorf("secret %s missing key %s", ref.Name, key)
+	}
+	return string(value), nil
+}
+
+// updatePrimaryPod persists the currently detected primary pod name onto
+// status, so a later reconcile can fall back to it if detection is
+// inconclusive (e.g. mid-election).
+func (r *DatabaseInstanceReconciler) updatePrimaryPod(ctx context.Context, dbi *dbaasv1.DatabaseInstance, primaryOrdinal int32) error {
+	primaryPod := fmt.Sprintf("%s-%d", dbi.Name, primaryOrdinal)
+
+	latest := &dbaasv1.DatabaseInstance{}
+	if err := r.Get(ctx, types.NamespacedName{Name: dbi.Name, Namespace: dbi.Namespace}, latest); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if latest.Status.PrimaryPod == primaryPod {
+		return nil
+	}
+	latest.Status.PrimaryPod = primaryPod
 	return r.Status().Update(ctx, latest)
 }
 

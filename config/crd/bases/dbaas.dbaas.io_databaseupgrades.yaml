@@ -1,0 +1,221 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: databaseupgrades.dbaas.dbaas.io
+spec:
+  group: dbaas.dbaas.io
+  names:
+    kind: DatabaseUpgrade
+    listKind: DatabaseUpgradeList
+    plural: databaseupgrades
+    singular: databaseupgrade
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.instanceRef
+      name: Instance
+      type: string
+    - jsonPath: .spec.targetVersion
+      name: Target
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1
+    schema:
+      openAPIV3Schema:
+        description: DatabaseUpgrade is the Schema for the databaseupgrades API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of DatabaseUpgrade
+            properties:
+              backupStorage:
+                description: |-
+                  BackupStorage defines where the safety dump taken before the upgrade
+                  is stored. It is kept independently of this DatabaseUpgrade object so
+                  it survives even if this object is later deleted.
+                properties:
+                  backend:
+                    description: Backend selects where the dump is stored.
+                    enum:
+                    - s3
+                    - pvc
+                    type: string
+                  pvc:
+                    description: PVC configures the pvc backend. Required when Backend
+                      is "pvc".
+                    properties:
+                      claimName:
+                        description: |-
+                          ClaimName reuses an existing PVC. When empty, the operator creates a
+                          dedicated PVC using Size and StorageClass.
+                        type: string
+                      size:
+                        description: Size is the PVC storage request, required when
+                          ClaimName is empty.
+                        type: string
+                      storageClass:
+                        description: |-
+                          StorageClass is the optional StorageClass name used when the operator
+                          creates the PVC.
+                        type: string
+                    type: object
+                  s3:
+                    description: S3 configures the s3 backend. Required when Backend
+                      is "s3".
+                    properties:
+                      bucket:
+                        description: Bucket is the target bucket name.
+                        minLength: 1
+                        type: string
+                      endpoint:
+                        description: |-
+                          Endpoint is the S3-compatible endpoint URL. Leave empty to use AWS's
+                          default endpoint for Region.
+                        type: string
+                      forcePathStyle:
+                        description: |-
+                          ForcePathStyle forces path-style bucket addressing instead of
+                          virtual-hosted style. Defaults to true when Endpoint is set (typical
+                          for MinIO/self-hosted S3), false otherwise.
+                        type: boolean
+                      prefix:
+                        description: Prefix is an optional key prefix under which
+                          dumps are stored.
+                        type: string
+                      region:
+                        description: Region is the S3 region.
+                        type: string
+                      secretRef:
+                        description: |-
+                          SecretRef points to a Secret containing S3 credentials. UsernameKey
+                          and PasswordKey (defaulting to "accessKeyId"/"secretAccessKey") select
+                          the access key ID and secret access key.
+                        properties:
+                          name:
+                            description: Name is the Secret name in the same namespace
+                              as the DatabaseInstance.
+                            minLength: 1
+                            type: string
+                          passwordKey:
+                            description: PasswordKey is the key containing the password.
+                              Defaults to password.
+                            type: string
+                          usernameKey:
+                            description: UsernameKey is the key containing the username.
+                              Defaults to username.
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - bucket
+                    - secretRef
+                    type: object
+                required:
+                - backend
+                type: object
+              instanceRef:
+                description: |-
+                  InstanceRef is the name of the DatabaseInstance to upgrade, in the
+                  same namespace.
+                minLength: 1
+                type: string
+              targetImage:
+                description: |-
+                  TargetImage optionally overrides spec.image on the instance for the
+                  upgrade, same semantics as DatabaseInstanceSpec.Image.
+                type: string
+              targetVersion:
+                description: TargetVersion is the spec.version to move the instance
+                  to.
+                minLength: 1
+                type: string
+            required:
+            - backupStorage
+            - instanceRef
+            - targetVersion
+            type: object
+          status:
+            description: status defines the observed state of DatabaseUpgrade
+            properties:
+              attempts:
+                description: |-
+                  Attempts counts reprovisioning polls in the current phase, used to
+                  bound how long the operator waits before treating a stuck
+                  reprovision/restore as a failure requiring rollback.
+                format: int32
+                type: integer
+              backupRef:
+                description: |-
+                  BackupRef is the name of the safety DatabaseBackup created for this
+                  upgrade.
+                type: string
+              completionTime:
+                description: CompletionTime records when the upgrade reached a terminal
+                  phase.
+                format: date-time
+                type: string
+              message:
+                description: Message carries human-readable detail, especially on
+                  Failed.
+                type: string
+              phase:
+                description: |-
+                  Phase is the current step of the upgrade state machine: Pending,
+                  BackingUp, Wiping, Reprovisioning, Restoring, Completed, RolledBack,
+                  or Failed. A rollback re-enters Wiping/Reprovisioning/Restoring with
+                  RollingBack set to true rather than using a distinct phase value.
+                type: string
+              previousImage:
+                description: |-
+                  PreviousImage is the instance's spec.image before the upgrade
+                  started, recorded for rollback.
+                type: string
+              previousVersion:
+                description: |-
+                  PreviousVersion is the instance's spec.version before the upgrade
+                  started, recorded for rollback.
+                type: string
+              rollingBack:
+                description: |-
+                  RollingBack is true once the upgrade has switched to unwinding back
+                  to PreviousVersion/PreviousImage after a failure. The Wiping,
+                  Reprovisioning and Restoring phases are re-entered with this flag set
+                  to drive them toward the previous version instead of the target.
+                type: boolean
+              startTime:
+                description: StartTime records when the upgrade began.
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

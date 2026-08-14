@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(kubectl config *)",
+      "Bash(docker info *)",
+      "Read(//root/.docker/**)"
+    ]
+  }
+}

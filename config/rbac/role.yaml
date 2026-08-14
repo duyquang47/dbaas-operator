@@ -27,6 +27,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - ""
+  resources:
+  - pods/exec
+  verbs:
+  - create
+- apiGroups:
   - apps
   resources:
   - statefulsets
@@ -53,7 +59,10 @@ rules:
 - apiGroups:
   - dbaas.dbaas.io
   resources:
+  - databasebackups
   - databaseinstances
+  - databaserestores
+  - databaseupgrades
   verbs:
   - create
   - delete
@@ -65,13 +74,19 @@ rules:
 - apiGroups:
   - dbaas.dbaas.io
   resources:
+  - databasebackups/finalizers
   - databaseinstances/finalizers
+  - databaserestores/finalizers
+  - databaseupgrades/finalizers
   verbs:
   - update
 - apiGroups:
   - dbaas.dbaas.io
   resources:
+  - databasebackups/status
   - databaseinstances/status
+  - databaserestores/status
+  - databaseupgrades/status
   verbs:
   - get
   - patch

@@ -107,6 +107,71 @@ kubectl apply -f test-manifest-ha/test_manifest_postgres.yaml
 
 Change `spec.version` (and `spec.replicas` for HA) in the file to pick a different engine version or cluster size — see [Supported database versions](#supported-database-versions).
 
+## HA failover
+
+In `ha` mode the operator maintains a second Service (named after the `DatabaseInstance`, e.g. `postgres-ha-demo`) that always targets whichever pod is **currently** primary/master - not just pod ordinal 0. Every reconcile (and at least every 30s while `Running`), the operator execs a small engine-specific check into each candidate pod (`pg_is_in_recovery()` for PostgreSQL, `SHOW REPLICA STATUS` for MySQL, `db.hello().isWritablePrimary` for MongoDB) and repoints the Service selector at the pod that answers "I'm primary". `status.primaryPod` on the `DatabaseInstance` reflects the last detected primary, and is used as a fallback if detection is inconclusive (e.g. mid-election) so the Service is never flipped to an invalid selector.
+
+Use the headless Service (`<name>-headless`) if you need to reach every member directly (e.g. read replicas, or a MongoDB client using a full `replicaSet=` connection string).
+
+## Backup and restore
+
+Two CRDs handle on-demand backup and restore, independent of `DatabaseInstance`:
+
+- **`DatabaseBackup`** - dumps a `DatabaseInstance`'s data (`pg_dump`/`mysqldump`/`mongodump`, run as a Kubernetes Job) to either an S3-compatible bucket or an in-cluster PVC.
+- **`DatabaseRestore`** - loads a completed `DatabaseBackup`'s dump back into a `DatabaseInstance` (`pg_restore`/`mysql`/`mongorestore`). This is destructive to the target database (existing objects with the same names are dropped/replaced) and is only ever triggered by creating a `DatabaseRestore` object - never automatically.
+
+```yaml
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseBackup
+metadata:
+  name: postgres-ha-demo-backup-1
+spec:
+  instanceRef: postgres-ha-demo   # DatabaseInstance in the same namespace
+  storage:
+    backend: pvc                  # or "s3"
+    pvc:
+      size: "2Gi"                 # operator creates a dedicated PVC when pvc.claimName is empty
+---
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseRestore
+metadata:
+  name: postgres-ha-demo-restore-1
+spec:
+  instanceRef: postgres-ha-demo
+  backupRef: postgres-ha-demo-backup-1  # must be a Completed DatabaseBackup
+```
+
+For the `s3` backend, `spec.storage.s3` takes `endpoint` (omit for real AWS S3, set for MinIO/self-hosted), `region`, `bucket`, `prefix`, and `secretRef` pointing at a Secret with `accessKeyId`/`secretAccessKey` keys (override the key names via `secretRef.usernameKey`/`secretRef.passwordKey`). See [`config/samples/dbaas_v1_databasebackup.yaml`](config/samples/dbaas_v1_databasebackup.yaml) for a full example. Both CRDs report progress via `status.phase` (`Pending` → `Running` → `Completed`/`Failed`); a completed backup's `status.location` shows where the dump landed (`s3://bucket/prefix/name/dump.ext` or `pvc://claim/name/dump.ext`).
+
+## Safe version upgrades
+
+Changing `spec.version` directly on a `DatabaseInstance` just swaps the container image in place - fine for MySQL/MongoDB minor bumps, but **a PostgreSQL major-version binary refuses to start against an older-major data directory**, so an in-place major upgrade crash-loops the instance. The `DatabaseUpgrade` CRD does it safely instead, for all three engines:
+
+1. **BackingUp** - dumps the instance via a `DatabaseBackup` (kept independent of the `DatabaseUpgrade` object, so it survives even if you later delete the upgrade record).
+2. **Wiping** - deletes the instance's StatefulSet and PVC(s).
+3. **Reprovisioning** - patches `spec.version`/`spec.image` to the target; the existing `DatabaseInstanceReconciler` reprovisions the instance from empty storage at the new version.
+4. **Restoring** - loads the dump back in via a `DatabaseRestore`.
+
+If reprovisioning gets stuck or the restore fails, the operator automatically rolls back: wipe again, patch back to the previous version, restore the **same** safety backup (always valid for that rollback, since it was dumped from exactly that version), and finish in `RolledBack` rather than `Completed`. The one failure mode that can't be auto-recovered is the rollback restore itself failing - that ends in `Failed` with `status.message` pointing at the safety backup for manual recovery; the dump is never deleted automatically.
+
+```yaml
+apiVersion: dbaas.dbaas.io/v1
+kind: DatabaseUpgrade
+metadata:
+  name: postgres-ha-demo-upgrade-17
+spec:
+  instanceRef: postgres-ha-demo
+  targetVersion: "17"
+  backupStorage:
+    backend: pvc
+    pvc:
+      size: "2Gi"
+```
+
+`status.phase` walks through `Pending` → `BackingUp` → `Wiping` → `Reprovisioning` → `Restoring` → `Completed` (or `RolledBack`/`Failed`); `status.rollingBack` is `true` while unwinding a failed upgrade, and `status.backupRef` names the safety `DatabaseBackup` throughout.
+
+**HA note:** the same wipe/reprovision flow applies to `ha` instances (every per-ordinal PVC is wiped, then the cluster re-forms from scratch at the target version). This takes longer and drops HA redundancy for the duration of the upgrade.
+
 ## Getting Started
 
 ### Prerequisites
